@@ -397,7 +397,7 @@
         </div>
         <div id="uploadStatus" class="hidden p-3 bg-purple-950/40 border border-purple-500/40 rounded-xl text-purple-300 flex items-center gap-2">
           <i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i>
-          <span>Extracting game on server... Please wait!</span>
+          <span>Uploading and publishing game... Please wait!</span>
         </div>
         <div class="flex justify-end gap-3 pt-3 border-t border-slate-800">
           <button type="button" onclick="closeAdminModal()" class="px-4 py-2 text-slate-400">Cancel</button>
@@ -881,15 +881,22 @@
         formData.append('zip', zipFile);
 
         const res = await fetch('/api/upload', { method: 'POST', body: formData });
-        const result = await res.json();
+        const responseText = await res.text();
+        let result = {};
+        try {
+          result = responseText ? JSON.parse(responseText) : {};
+        } catch {
+          result = {};
+        }
 
-        if (result.success) {
+        if (res.ok && result.success) {
           alert(`Game "${title}" uploaded successfully!`);
           closeAdminModal();
           await initPlatform();
           launchGame(result.game.id);
         } else {
-          alert('Upload Failed: ' + result.error);
+          const errorMessage = result.error || `Server returned HTTP ${res.status}. Check the ZIP and server upload-size limit.`;
+          alert('Upload Failed: ' + errorMessage);
         }
       } catch (err) {
         alert('Error: ' + err.message);

@@ -228,32 +228,43 @@ app.post('/api/games/:id/play', (req, res) => {
 });
 
 app.post('/api/upload', upload.fields([{ name: 'zip', maxCount: 1 }, { name: 'thumbnail', maxCount: 1 }]), (req, res) => {
+  let zipFile;
+  let thumbFile;
+  let gameExtractPath;
+  let publishedThumbPath;
+  let uploadCompleted = false;
+
   try {
     const { title, category, description, controls } = req.body;
-    const zipFile = req.files['zip'] ? req.files['zip'][0] : null;
-    const thumbFile = req.files['thumbnail'] ? req.files['thumbnail'][0] : null;
+    zipFile = req.files && req.files.zip ? req.files.zip[0] : null;
+    thumbFile = req.files && req.files.thumbnail ? req.files.thumbnail[0] : null;
 
     if (!zipFile) return res.status(400).json({ error: 'Game ZIP required!' });
 
     const gameId = 'game_' + Date.now();
-    const gameExtractPath = path.join(UPLOADS_DIR, gameId);
+    gameExtractPath = path.join(UPLOADS_DIR, gameId);
 
     const zip = new AdmZip(zipFile.path);
     zip.extractAllTo(gameExtractPath, true);
 
-    const hasIndexHtml = (dir) => {
-      const items = fs.readdirSync(dir);
-      if (items.includes('index.html')) return true;
-      for (const item of items) {
-        const itemPath = path.join(dir, item);
-        if (fs.statSync(itemPath).isDirectory() && hasIndexHtml(itemPath)) return true;
+    const findIndexHtml = (dir) => {
+      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isFile() && entry.name.toLowerCase() === 'index.html') {
+          return path.join(dir, entry.name);
+        }
       }
-      return false;
+      for (const entry of entries) {
+        if (entry.isDirectory()) {
+          const nestedIndex = findIndexHtml(path.join(dir, entry.name));
+          if (nestedIndex) return nestedIndex;
+        }
+      }
+      return null;
     };
 
-    if (!hasIndexHtml(gameExtractPath)) {
-      fs.rmSync(gameExtractPath, { recursive: true, force: true });
-      if (fs.existsSync(zipFile.path)) fs.unlinkSync(zipFile.path);
+    const indexHtmlPath = findIndexHtml(gameExtractPath);
+    if (!indexHtmlPath) {
       return res.status(400).json({ error: 'ZIP me "index.html" nahi mila!' });
     }
 
@@ -261,12 +272,12 @@ app.post('/api/upload', upload.fields([{ name: 'zip', maxCount: 1 }, { name: 'th
     if (thumbFile) {
       const thumbExt = path.extname(thumbFile.originalname);
       const thumbName = `${gameId}_thumb${thumbExt}`;
-      const destThumbPath = path.join(THUMBS_DIR, thumbName);
-      fs.renameSync(thumbFile.path, destThumbPath);
+      publishedThumbPath = path.join(THUMBS_DIR, thumbName);
+      fs.renameSync(thumbFile.path, publishedThumbPath);
       thumbUrl = `/thumbnails/${thumbName}`;
     }
 
-    if (fs.existsSync(zipFile.path)) fs.unlinkSync(zipFile.path);
+    const indexRelativePath = path.relative(gameExtractPath, indexHtmlPath).split(path.sep).join('/');
 
     const newGame = {
       id: gameId,
@@ -275,7 +286,7 @@ app.post('/api/upload', upload.fields([{ name: 'zip', maxCount: 1 }, { name: 'th
       description: description || 'Instant playable web game.',
       controls: controls || 'Touch / Keyboard / Mouse',
       thumbnail: thumbUrl,
-      play_url: `/published-games/${gameId}/index.html`,
+      play_url: `/published-games/${gameId}/${indexRelativePath}`,
       plays: 0,
       created_at: new Date().toISOString(),
     };
@@ -284,10 +295,30 @@ app.post('/api/upload', upload.fields([{ name: 'zip', maxCount: 1 }, { name: 'th
     games.unshift(newGame);
     saveGamesToDB(games);
 
+    uploadCompleted = true;
     res.json({ success: true, game: newGame });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  } finally {
+    [zipFile && zipFile.path, thumbFile && thumbFile.path].forEach((filePath) => {
+      if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    });
+    if (!uploadCompleted && gameExtractPath && fs.existsSync(gameExtractPath)) {
+      fs.rmSync(gameExtractPath, { recursive: true, force: true });
+    }
+    if (!uploadCompleted && publishedThumbPath && fs.existsSync(publishedThumbPath)) {
+      fs.unlinkSync(publishedThumbPath);
+    }
   }
+});
+
+app.use((err, req, res, next) => {
+  if (req.path !== '/api/upload' || req.method !== 'POST') return next(err);
+  if (err instanceof multer.MulterError) {
+    const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+    return res.status(status).json({ error: err.message });
+  }
+  return next(err);
 });
 
 app.delete('/api/games/:id', (req, res) => {
