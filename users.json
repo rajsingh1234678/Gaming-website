@@ -1,1 +1,10 @@
-[]
+[
+  {
+    "id": "usr_1796313205952",
+    "name": "Diwakar singh",
+    "email": "ds6525818@gmail.com",
+    "passwordHash": "5a94e9ba0006551145cb78c2c78af79eb49aaee96146559a9bd8eddbc8bf93c8",
+    "role": "admin",
+    "createdAt": "2026-12-03T15:53:25.952Z"
+  }
+]
