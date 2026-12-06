@@ -15,13 +15,32 @@ app.use(express.urlencoded({ extended: true }));
 
 // DIRECTORIES
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const UPLOADS_DIR = path.join(PUBLIC_DIR, 'published-games');
-const THUMBS_DIR = path.join(PUBLIC_DIR, 'thumbnails');
-const DB_FILE = path.join(__dirname, 'database.json');
-const SETTINGS_FILE = path.join(__dirname, 'settings.json');
-const USERS_FILE = path.join(__dirname, 'users.json');
-const SESSIONS_FILE = path.join(__dirname, 'sessions.json');
-const TEMP_DIR = path.join(__dirname, 'temp-uploads');
+const STORAGE_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : null;
+const UPLOADS_DIR = STORAGE_DIR
+  ? path.join(STORAGE_DIR, 'published-games')
+  : path.join(PUBLIC_DIR, 'published-games');
+const THUMBS_DIR = STORAGE_DIR
+  ? path.join(STORAGE_DIR, 'thumbnails')
+  : path.join(PUBLIC_DIR, 'thumbnails');
+const DB_FILE = path.join(STORAGE_DIR || __dirname, 'database.json');
+const SETTINGS_FILE = path.join(STORAGE_DIR || __dirname, 'settings.json');
+const USERS_FILE = path.join(STORAGE_DIR || __dirname, 'users.json');
+const SESSIONS_FILE = path.join(STORAGE_DIR || __dirname, 'sessions.json');
+const TEMP_DIR = path.join(STORAGE_DIR || __dirname, 'temp-uploads');
+
+const copyPathIfMissing = (source, destination) => {
+  if (!fs.existsSync(destination) && fs.existsSync(source)) {
+    fs.cpSync(source, destination, { recursive: true });
+  }
+};
+
+if (STORAGE_DIR) {
+  copyPathIfMissing(path.join(PUBLIC_DIR, 'published-games'), UPLOADS_DIR);
+  copyPathIfMissing(path.join(PUBLIC_DIR, 'thumbnails'), THUMBS_DIR);
+  ['database.json', 'settings.json', 'users.json', 'sessions.json'].forEach((file) => {
+    copyPathIfMissing(path.join(__dirname, file), path.join(STORAGE_DIR, file));
+  });
+}
 
 [PUBLIC_DIR, UPLOADS_DIR, THUMBS_DIR, TEMP_DIR].forEach((dir) => {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
@@ -46,13 +65,14 @@ if (!fs.existsSync(SETTINGS_FILE)) {
 }
 
 // STATIC GAME ASSETS SERVING
-app.use(
-  express.static(PUBLIC_DIR, {
-    setHeaders: (res, filePath) => {
-      if (filePath.endsWith('.wasm')) res.setHeader('Content-Type', 'application/wasm');
-    },
-  })
-);
+const staticOptions = {
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('.wasm')) res.setHeader('Content-Type', 'application/wasm');
+  },
+};
+app.use('/published-games', express.static(UPLOADS_DIR, staticOptions));
+app.use('/thumbnails', express.static(THUMBS_DIR));
+app.use(express.static(PUBLIC_DIR, staticOptions));
 
 // HELPERS
 const getGamesFromDB = () => JSON.parse(fs.readFileSync(DB_FILE, 'utf-8'));
